@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { FloatingWindow } from "@/components/viewers/FloatingWindow";
 import { InsightPanel } from "@/components/viewers/InsightPanel";
-import { DocumentPool, EnergyGraphView, AnalysisPanel } from "@/components/workspace";
+import { DocumentPool, EnergyGraphView, AnalysisPanel, CO2InsightsPanel } from "@/components/workspace";
 import { useWorkspaceStore, type WorkspaceMode } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +24,7 @@ const MODES: { key: WorkspaceMode; label: string; shortLabel: string; icon: Reac
   { key: "pool",     label: "Documents",      shortLabel: "Docs",   icon: <Database className="h-4 w-4" /> },
   { key: "graph",    label: "Graphe Énergétique", shortLabel: "Graphe", icon: <Network className="h-4 w-4" /> },
   { key: "analysis", label: "Analyse & KPI",  shortLabel: "KPI",    icon: <BarChart3 className="h-4 w-4" /> },
+  { key: "co2",      label: "CO₂",            shortLabel: "CO₂",    icon: <Leaf className="h-4 w-4" /> },
 ];
 
 function ModeSelector({ mode, onChange }: { mode: WorkspaceMode; onChange: (m: WorkspaceMode) => void }) {
@@ -150,6 +151,11 @@ export default function WorkspacePage() {
           {/* Analysis mode */}
           {mode === "analysis" && (
             <AnalysisPanel analysis={analysis} kpis={kpis} />
+          )}
+
+          {/* CO2 analytics mode */}
+          {mode === "co2" && (
+            <CO2InsightsPanel />
           )}
 
           {/* ── Floating document viewers ──────────────────────────── */}

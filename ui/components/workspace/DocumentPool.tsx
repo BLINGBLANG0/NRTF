@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   FileText,
   Zap,
@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { EnergyDocument } from "@/lib/types";
+import { useWorkspaceStore } from "@/lib/stores";
 import {
   cn,
   formatKwh,
@@ -145,6 +146,57 @@ function StatsBar({ documents }: { documents: EnergyDocument[] }) {
 export function DocumentPool({ documents, onOpenDocument }: DocumentPoolProps) {
   const [filterType, setFilterType] = useState("all");
   const [filterAnomaly, setFilterAnomaly] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importDocument = useWorkspaceStore((s) => s.importDocument);
+
+  const handleImport = (file: File) => {
+    if (!file) return;
+    setIsImporting(true);
+
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const docType = ext === "pdf"
+      ? "pdf_report"
+      : (ext === "xlsx" || ext === "xls")
+        ? "excel_report"
+        : (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp")
+          ? "image_invoice"
+          : "pdf_report";
+
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const qty = Math.round(500 + Math.random() * 20000);
+    const co2 = Math.round(qty * 0.593);
+
+    const newDoc: EnergyDocument = {
+      id: `import_${Date.now()}`,
+      name: `Import — ${file.name}`,
+      doc_type: docType,
+      date: month,
+      zone: "global",
+      energy_type: "electricity",
+      quantity_kwh: qty,
+      unit_raw: "kWh",
+      quantity_raw: qty,
+      amount_tnd: null,
+      extraction_confidence: 0.82,
+      extraction_method: "manual",
+      source_file: file.name,
+      added_at: now.toISOString(),
+      anomalies: [],
+      co2_kg: co2,
+      co2_scope: "scope2",
+      fields: [
+        { key: "source_file", label: "Fichier", value: file.name },
+        { key: "status", label: "Import", value: "Enrichissement (embedding)" },
+      ],
+    };
+
+    window.setTimeout(() => {
+      importDocument(newDoc);
+      setIsImporting(false);
+    }, 3000);
+  };
 
   const filtered = documents.filter((d) => {
     if (filterType !== "all" && d.doc_type !== filterType) return false;
@@ -188,10 +240,26 @@ export function DocumentPool({ documents, onOpenDocument }: DocumentPoolProps) {
               <AlertTriangle className="mr-1.5 h-3.5 w-3.5" />
               Anomalies ({anomalyDocs.length})
             </Button>
-            <Button variant="outline" size="sm" className="text-xs opacity-50 cursor-not-allowed" disabled>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn("text-xs", isImporting && "opacity-60 cursor-wait")}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isImporting}
+            >
               <Upload className="mr-1.5 h-3.5 w-3.5" />
-              Importer
+              {isImporting ? "Import en cours..." : "Importer"}
             </Button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleImport(file);
+                e.currentTarget.value = "";
+              }}
+            />
           </div>
         </div>
       </div>

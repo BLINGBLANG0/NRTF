@@ -1,10 +1,10 @@
 "use client";
 
 import { create } from "zustand";
-import type { EnergyDocument, EnergyGraph, AnalysisResult, EnergyKPI } from "./types";
+import type { EnergyDocument, EnergyGraph, AnalysisResult, EnergyKPI, EnergyEdge, EnergyNode } from "./types";
 import { MOCK_DOCUMENTS, MOCK_GRAPH, MOCK_ANALYSIS, MOCK_KPIS } from "./mock-data";
 
-export type WorkspaceMode = "pool" | "graph" | "analysis";
+export type WorkspaceMode = "pool" | "graph" | "analysis" | "co2";
 
 interface ViewerEntry {
   id: string;
@@ -37,6 +37,8 @@ interface WorkspaceState {
   restoreViewer: (id: string) => void;
   updateViewerPosition: (id: string, pos: { x: number; y: number }) => void;
   updateViewerSize: (id: string, size: { width: number; height: number }) => void;
+
+  importDocument: (doc: EnergyDocument) => void;
 }
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
@@ -107,4 +109,41 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         v.id === id ? { ...v, size } : v
       ),
     })),
+
+  importDocument: (doc) =>
+    set((s) => {
+      const docNodeId = `doc_${doc.id}`;
+      const hasNode = s.graph.nodes.some((n) => n.id === docNodeId);
+      const existingDocs = s.graph.nodes.filter((n) => n.type === "document").length;
+      const position = { x: 40, y: 260 + existingDocs * 40 };
+
+      const newNode: EnergyNode = {
+        id: docNodeId,
+        type: "document",
+        label: doc.name,
+        description: `${doc.quantity_kwh ?? "n/a"} kWh · ${doc.source_file}`,
+        position,
+        documentId: doc.id,
+      };
+
+      const newEdge: EnergyEdge = {
+        id: `edge_${doc.id}`,
+        source: docNodeId,
+        target: "site_adwya",
+        type: "extracted_from",
+      };
+
+      const nextGraph = hasNode
+        ? s.graph
+        : {
+            ...s.graph,
+            nodes: [...s.graph.nodes, newNode],
+            edges: [...s.graph.edges, newEdge],
+          };
+
+      return {
+        documents: [doc, ...s.documents],
+        graph: nextGraph,
+      };
+    }),
 }));

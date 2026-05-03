@@ -70,6 +70,27 @@ def _parse_cell_date(val) -> Optional[str]:
     return None
 
 
+def _parse_cell_datetime(val) -> Optional[datetime]:
+    """Parse a cell value to datetime when possible."""
+    if isinstance(val, datetime):
+        return val
+    if isinstance(val, str):
+        try:
+            return datetime.fromisoformat(val.strip())
+        except ValueError:
+            pass
+
+        m = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](20\d{2})(?:\s+(\d{1,2}):(\d{2}))?", val)
+        if m:
+            day = int(m.group(1))
+            month = int(m.group(2))
+            year = int(m.group(3))
+            hour = int(m.group(4) or 0)
+            minute = int(m.group(5) or 0)
+            return datetime(year, month, day, hour, minute)
+    return None
+
+
 _MONTH_FR = {
     "janvier": "01", "fevrier": "02", "février": "02", "mars": "03",
     "avril": "04", "mai": "05", "juin": "06", "juillet": "07",
@@ -142,6 +163,45 @@ def _scan_rows(ws) -> dict[str, list]:
                 v = _to_num(cell)
                 if v is not None:
                     result[fname].append(v)
+            break
+
+    return result
+
+
+def _scan_rows_timeseries(ws) -> dict[str, list]:
+    """
+    Walk rows; keep numeric data values aligned to columns for time-series.
+    Returns {field_name: [v1, v2, ..., vN]} with None preserved for alignment.
+    Also returns special key "_date_row" with all date-column values.
+    """
+    current_cat = ""
+    result: dict[str, list] = {t[2]: [] for t in _TARGETS}
+    result["_date_row"] = []
+
+    compiled = [
+        (re.compile(cat_re, re.I), re.compile(lbl_re, re.I), fname)
+        for cat_re, lbl_re, fname, *_ in _TARGETS
+    ]
+
+    for row in ws.iter_rows(values_only=True):
+        a_val = str(row[0] or "").strip()
+        b_val = str(row[1] or "").strip()
+
+        if a_val:
+            current_cat = a_val
+
+        if b_val.lower() == "date":
+            for cell in row[3:]:
+                result["_date_row"].append(cell)
+            continue
+
+        for cat_re, lbl_re, fname in compiled:
+            if not cat_re.search(current_cat):
+                continue
+            if not lbl_re.search(b_val):
+                continue
+            for cell in row[3:]:
+                result[fname].append(_to_num(cell))
             break
 
     return result
@@ -244,6 +304,95 @@ def extract_all_excel(data_dir: str) -> list[EnergyRecord]:
             results.extend(records)
             for r in records:
                 print(f"    → {r.energy_type.value} | {r.quantity_raw:.0f} {r.unit_raw} | date={r.date}")
+        except Exception as e:
+            print(f"    ERROR: {e}")
+    return results
+
+
+def extract_excel_timeseries(excel_path: str) -> list[EnergyRecord]:
+    """
+    Extract interval-level energy records from a BILAN TOTAL Excel file.
+    Returns one EnergyRecord per interval per energy stream.
+    """
+    source_file = Path(excel_path).name
+    wb = openpyxl.load_workbook(excel_path, data_only=True)
+
+    ws = None
+    for name in wb.sheetnames:
+        if "bilan" in name.lower() or "total" in name.lower():
+            ws = wb[name]
+            break
+    if ws is None:
+        ws = wb.active
+
+    scanned = _scan_rows_timeseries(ws)
+    wb.close()
+
+    date_vals = scanned.pop("_date_row", [])
+    fallback_date = _date_from_filename(source_file) or "unknown"
+
+    date_strings: list[str] = []
+    for dv in date_vals:
+        dt = _parse_cell_datetime(dv)
+        if dt:
+            date_strings.append(dt.strftime("%Y-%m-%d %H:%M:%S"))
+            continue
+        date_str = _parse_cell_date(dv)
+        date_strings.append(date_str or fallback_date)
+
+    records: list[EnergyRecord] = []
+    target_meta = {t[2]: (t[3], t[4]) for t in _TARGETS}
+
+    for field_name, values in scanned.items():
+        if len(values) < 2:
+            continue
+
+        unit_raw, energy_type = target_meta[field_name]
+        zone = _ZONE_MAP.get(field_name, "global")
+        max_len = min(len(values), len(date_strings))
+
+        for i in range(1, max_len):
+            prev_val = values[i - 1]
+            cur_val = values[i]
+            if prev_val is None or cur_val is None:
+                continue
+            delta = cur_val - prev_val
+            if delta == 0:
+                continue
+
+            quantity_raw = abs(delta)
+            quantity_kwh = abs(delta) if unit_raw == "kWh" else None
+
+            records.append(EnergyRecord(
+                document_id=f"xls_ts_{uuid.uuid4().hex[:8]}",
+                document_type=DocumentType.excel_report,
+                source_file=source_file,
+                date=date_strings[i],
+                supplier="ADWYA_TRIGEN",
+                site="STE ADWYA",
+                zone=zone,
+                energy_type=energy_type,
+                quantity_raw=quantity_raw,
+                unit_raw=unit_raw,
+                quantity_kwh=quantity_kwh,
+                extraction_confidence=0.95,
+                extraction_method="openpyxl_delta_ts",
+            ))
+
+    return records
+
+
+def extract_all_excel_timeseries(data_dir: str) -> list[EnergyRecord]:
+    """Process every .xlsx in data_dir and its reports/ subdirectory (time-series)."""
+    results: list[EnergyRecord] = []
+    root = Path(data_dir)
+    patterns = list(root.glob("*.xlsx")) + list((root / "reports").glob("*.xlsx"))
+    for path in sorted(patterns):
+        print(f"  [{path.name}]")
+        try:
+            records = extract_excel_timeseries(str(path))
+            results.extend(records)
+            print(f"    -> {len(records)} interval records")
         except Exception as e:
             print(f"    ERROR: {e}")
     return results
